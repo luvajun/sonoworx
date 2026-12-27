@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>소노웍스 재고</title>
+<style>
+  body{margin:0 auto;max-width:460px;padding:24px 16px;background:#eef1ec;color:#17231c;text-align:center;font-family:"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+  button{width:170px;height:170px;margin:12px 0;border:0;border-radius:50%;background:#14603f;color:#fff;font-size:22px;font-weight:700}
+  button.on{background:#b3261e}
+  button:disabled{opacity:.6}
+  table{width:100%;border-collapse:collapse;margin-top:16px;background:#fff}
+  th,td{padding:12px 8px;border-bottom:1px solid #c9d1c8;text-align:left}
+  th:last-child,td:last-child{text-align:right;white-space:nowrap}
+  .warn{color:#b3261e;font-weight:700}
+</style>
+</head>
+<body>
+<h1>소노웍스 재고</h1>
+<button id="btn">🎙️ 물어보기</button>
+<p id="q">예: “MG12XU 몇 개 남았어?”</p>
+<p id="msg"></p>
+<table id="table" hidden>
+  <thead><tr><th>품목</th><th>브랜드</th><th>수량</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+// 지금 GitHub 파일에서 쓰는 웹앱 URL(…/exec)을 그대로 넣으세요.
+const API_URL = '여기에_웹앱_URL';
+
+const $ = id => document.getElementById(id);
+const btn = $('btn');
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let ctx;
+
+function idle() {
+  btn.disabled = false;
+  btn.className = '';
+  btn.textContent = '🎙️ 물어보기';
+}
+
+function speakBasic(text) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ko-KR';
+  speechSynthesis.speak(u);
+}
+
+async function play(base64, text) {
+  if (!base64) return speakBasic(text);
+  try {
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const src = ctx.createBufferSource();
+    src.buffer = await ctx.decodeAudioData(bytes.buffer);
+    src.connect(ctx.destination);
+    src.start();
+  } catch (e) {
+    speakBasic(text);
+  }
+}
+
+function showTable(rows) {
+  $('rows').textContent = '';
+  rows.forEach(i => {
+    const tr = $('rows').insertRow();
+    [i.name, i.brand, i.stock + '개'].forEach(v => tr.insertCell().textContent = v);
+    if (i.stock <= 0 || i.stock < i.safetyStock) tr.cells[2].className = 'warn';
+  });
+  $('table').hidden = rows.length === 0;
+}
+
+async function ask(question) {
+  btn.className = '';
+  btn.disabled = true;
+  btn.textContent = '확인 중';
+  $('q').textContent = '“' + question + '”';
+  $('msg').textContent = '';
+  showTable([]);
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      body: JSON.stringify({ key: localStorage.getItem('key'), q: question })
+    });
+    const r = await res.json();
+    if (r.badKey) localStorage.removeItem('key');
+    if (r.ok) {
+      showTable(r.rows);
+      if (!r.rows.length) $('msg').textContent = r.answer;
+      await play(r.audio, r.answer);
+    } else {
+      $('msg').textContent = r.error;
+    }
+  } catch (e) {
+    $('msg').textContent = '연결하지 못했습니다. 잠시 후 다시 시도하세요.';
+  }
+  idle();
+}
+
+btn.onclick = () => {
+  if (!localStorage.getItem('key')) {
+    const key = prompt('접속 암호를 입력하세요');
+    if (key) localStorage.setItem('key', key.trim());
+    return;
+  }
+  if (!SR) { $('msg').textContent = 'Safari 또는 Chrome에서 열어주세요.'; return; }
+  ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume(); // 버튼을 누를 때 소리 재생을 허용해 둡니다.
+  const rec = new SR();
+  rec.lang = 'ko-KR';
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = e => { $('msg').textContent = '음성 인식 오류: ' + e.error; };
+  rec.onend = () => { if (btn.className === 'on') idle(); };
+  btn.className = 'on';
+  btn.textContent = '듣는 중';
+  rec.start();
+};
+</script>
+</body>
+</html>
